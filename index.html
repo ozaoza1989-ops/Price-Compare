@@ -59,11 +59,54 @@
     const STORAGE_KEY = 'price_compare_items_v1';
     const URL_KEY = 'price_compare_script_url_v1';
 
-    let items = JSON.parse(localStorage.getItem(STORAGE_KEY) || '[]');
+    function normalizeItem(raw) {
+      const p = raw && raw.prices && typeof raw.prices === 'object' ? raw.prices : {};
+      return {
+        id: raw && raw.id ? String(raw.id).trim() : '',
+        name: String(raw && raw.name ? raw.name : '').trim(),
+        category: raw && raw.category ? raw.category : '',
+        unit: raw && raw.unit ? raw.unit : '',
+        notes: raw && raw.notes ? raw.notes : '',
+        updatedAt: raw && raw.updatedAt ? raw.updatedAt : '',
+        prices: {
+          Noon: Number(p.Noon ?? p.noon ?? raw?.noon ?? raw?.Noon ?? 0) || 0,
+          Amazon: Number(p.Amazon ?? p.amazon ?? raw?.amazon ?? raw?.Amazon ?? 0) || 0,
+          Breadfast: Number(p.Breadfast ?? p.breadfast ?? raw?.breadfast ?? raw?.Breadfast ?? 0) || 0,
+          Carrefour: Number(p.Carrefour ?? p.carrefour ?? raw?.carrefour ?? raw?.Carrefour ?? 0) || 0,
+          Talabat: Number(p.Talabat ?? p.talabat ?? raw?.talabat ?? raw?.Talabat ?? 0) || 0
+        }
+      };
+    }
+
+    function toSheetPayload(item) {
+      return {
+        id: item.id || '',
+        name: item.name || '',
+        category: item.category || '',
+        unit: item.unit || '',
+        noon: item.prices.Noon || '',
+        amazon: item.prices.Amazon || '',
+        breadfast: item.prices.Breadfast || '',
+        carrefour: item.prices.Carrefour || '',
+        talabat: item.prices.Talabat || '',
+        notes: item.notes || ''
+      };
+    }
+
+    let items = [];
+    try {
+      const saved = JSON.parse(localStorage.getItem(STORAGE_KEY) || '[]');
+      if (Array.isArray(saved)) {
+        items = saved.map(normalizeItem).filter(i => i.name);
+      }
+    } catch (_) {
+      items = [];
+    }
+
     if (!items.length) {
       items = [
-        { name: 'لبن جهينة 1 لتر', prices: { Noon: 42, Amazon: 40, Breadfast: 39, Carrefour: 41, Talabat: 44 } },
-        { name: 'دقيق أرز', prices: { Noon: 55, Amazon: 52, Breadfast: 0, Carrefour: 50, Talabat: 58 } }
+        normalizeItem({ name: 'لبن جهينة 1 لتر', prices: { Noon: 42, Amazon: 40, Breadfast: 39, Carrefour: 41, Talabat: 44 } }),
+        normalizeItem({ name: 'دقيق أرز', prices: { Noon: 55, Amazon: 52, Breadfast: 0, Carrefour: 50, Talabat: 58 } })
       ];
     }
 
@@ -81,14 +124,15 @@
     function render() {
       localStorage.setItem(STORAGE_KEY, JSON.stringify(items));
       const wrap = document.getElementById('productsList');
-      wrap.innerHTML = items.map((item, idx) => {
+      wrap.innerHTML = items.map((rawItem, idx) => {
+        const item = normalizeItem(rawItem);
         const entries = Object.entries(item.prices).filter(([, v]) => Number(v) > 0);
         entries.sort((a, b) => a[1] - b[1]);
         const best = entries[0];
         return `
           <div class="card">
             <div style="display:flex;justify-content:space-between;align-items:center;">
-              <strong>${item.name}</strong>
+              <strong>${item.name} ${item.id ? `<span class="muted">(${item.id})</span>` : ''}</strong>
               <button class="secondary" onclick="removeItem(${idx})">حذف</button>
             </div>
             <p class="best">${best ? `أفضل سعر: ${best[1]} (${best[0]})` : 'لا توجد أسعار مسجلة'}</p>
@@ -103,7 +147,7 @@
     function addProduct() {
       const name = document.getElementById('pName').value.trim();
       if (!name) return;
-      const newItem = {
+      const newItem = normalizeItem({
         name,
         prices: {
           Noon: Number(document.getElementById('pNoon').value || 0),
@@ -112,7 +156,7 @@
           Carrefour: Number(document.getElementById('pCarrefour').value || 0),
           Talabat: Number(document.getElementById('pTalabat').value || 0)
         }
-      };
+      });
       items.unshift(newItem);
       render();
       syncToSheet(newItem);
@@ -120,8 +164,17 @@
     }
 
     function removeItem(idx) {
+      const removed = items[idx];
       items.splice(idx, 1);
       render();
+      const url = localStorage.getItem(URL_KEY);
+      if (url && removed && removed.id) {
+        fetch(url, {
+          method: 'POST',
+          mode: 'no-cors',
+          body: JSON.stringify({ action: 'delete', id: removed.id })
+        }).catch(() => {});
+      }
     }
 
     async function saveAndSync() {
@@ -133,8 +186,7 @@
         await fetch(url, {
           method: 'POST',
           mode: 'no-cors',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ action: 'sync', items })
+          body: JSON.stringify({ action: 'sync', items: items.map(toSheetPayload) })
         });
         setStatus('تم إرسال البيانات للشيت بنجاح.');
       } catch (e) {
@@ -149,8 +201,7 @@
         await fetch(url, {
           method: 'POST',
           mode: 'no-cors',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ action: 'add', item })
+          body: JSON.stringify({ action: 'add', ...toSheetPayload(item) })
         });
       } catch (_) {}
     }
@@ -163,7 +214,7 @@
         const res = await fetch(url);
         const data = await res.json();
         if (Array.isArray(data.items) && data.items.length) {
-          items = data.items;
+          items = data.items.map(normalizeItem).filter(i => i.name);
           render();
           setStatus('تم تحديث المنتجات من الشيت.');
         } else {
@@ -185,4 +236,3 @@
   </script>
 </body>
 </html>
-
