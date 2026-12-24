@@ -1,4 +1,4 @@
-const CACHE_NAME = 'price-compare-v1';
+const CACHE_NAME = 'price-compare-v2';
 const ASSETS = ['./', './index.html', './manifest.json', './icon-192.png', './icon-512.png'];
 
 self.addEventListener('install', (event) => {
@@ -16,8 +16,23 @@ self.addEventListener('activate', (event) => {
 });
 
 self.addEventListener('fetch', (event) => {
-  if (event.request.method !== 'GET') return;
+  // تجاهل أي طلب غير GET أو أي طلب متجه إلى Google Apps Script
+  if (
+    event.request.method !== 'GET' ||
+    event.request.url.includes('script.google.com') ||
+    event.request.url.includes('googleusercontent.com')
+  ) {
+    return;
+  }
+
+  // Network First: حاول تجيب أحدث نسخة من النت، ولو النت مقطوع استخدم الكاش
   event.respondWith(
-    caches.match(event.request).then((cached) => cached || fetch(event.request))
+    fetch(event.request)
+      .then((response) => {
+        const clone = response.clone();
+        caches.open(CACHE_NAME).then((cache) => cache.put(event.request, clone));
+        return response;
+      })
+      .catch(() => caches.match(event.request))
   );
 });
